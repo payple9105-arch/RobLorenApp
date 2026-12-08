@@ -254,6 +254,7 @@ export default function ProductDetailPage({
                 <PayPalCheckout
                   amount={total}
                   description={`${product.title} x${qty}`}
+                  customId={user?.id ? `store:${user.id}` : undefined}
                   onPaid={handlePaid}
                   onError={() => setMessage("Error en el pago. Inténtalo de nuevo.")}
                 />

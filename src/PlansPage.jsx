@@ -1,12 +1,39 @@
 import { showToast } from "./toast";
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
+import PayPalCheckout from "./PayPalCheckout";
+
+function periodLabel(planId) {
+  if (planId.startsWith("weekly")) return "/semana";
+  if (planId.startsWith("annual")) return "/año";
+  return "/mes";
+}
+
+function periodName(planId) {
+  if (planId.startsWith("weekly")) return "7 días";
+  if (planId.startsWith("annual")) return "1 año";
+  return "1 mes";
+}
+
+function dateText(value) {
+  try {
+    return new Date(value).toLocaleDateString("es", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
 
 export default function PlansPage({ user, onPlanChanged }) {
   const [plans, setPlans] = useState([]);
   const [currentPlan, setCurrentPlan] = useState("free");
+  const [expiresAt, setExpiresAt] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [updating, setUpdating] = useState(false);
+  const [paying, setPaying] = useState(null);
+  const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
     const load = async () => {
@@ -23,11 +50,16 @@ export default function PlansPage({ user, onPlanChanged }) {
       if (user?.id) {
         const { data: profile } = await supabase
           .from("profiles")
-          .select("plan_id")
+          .select("plan_id, plan_expires_at")
           .eq("id", user.id)
           .maybeSingle();
 
-        setCurrentPlan(profile?.plan_id || "free");
+        const expired =
+          profile?.plan_expires_at &&
+          new Date(profile.plan_expires_at).getTime() < Date.now();
+
+        setCurrentPlan(expired ? "free" : profile?.plan_id || "free");
+        setExpiresAt(expired ? null : profile?.plan_expires_at || null);
       }
 
       setLoading(false);
@@ -36,24 +68,42 @@ export default function PlansPage({ user, onPlanChanged }) {
     load();
   }, [user]);
 
-  const selectPlan = async (planId) => {
-    if (!user?.id || planId === currentPlan) return;
+  const handlePaid = async (plan, details) => {
+    const orderId = details?.id;
+    if (!orderId) {
+      showToast("No se recibió el ID del pago de PayPal.", "error");
+      return;
+    }
 
-    setUpdating(true);
+    setVerifying(true);
 
-    const { error } = await supabase
-      .from("profiles")
-      .update({ plan_id: planId })
-      .eq("id", user.id);
+    try {
+      const { data, error } = await supabase.functions.invoke("activate-plan", {
+        body: { paypal_order_id: orderId, plan_id: plan.id },
+      });
 
-    setUpdating(false);
+      if (error || data?.error || !data?.ok) {
+        showToast(
+          (data?.error || "No se pudo verificar el pago.") +
+            " Si se cobró, contacta soporte con el ID: " +
+            orderId,
+          "error"
+        );
+        return;
+      }
 
-    if (!error) {
-      setCurrentPlan(planId);
-      onPlanChanged?.(planId);
-      showToast("Plan actualizado correctamente");
-    } else {
-      showToast("No se pudo actualizar el plan");
+      setCurrentPlan(data.plan_id || plan.id);
+      setExpiresAt(data.plan_expires_at || null);
+      setPaying(null);
+      onPlanChanged?.(data.plan_id || plan.id);
+      showToast(`¡Plan ${plan.name} activado!`, "success");
+    } catch {
+      showToast(
+        "No se pudo verificar el pago. Si se cobró, contacta soporte con el ID: " + orderId,
+        "error"
+      );
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -70,12 +120,27 @@ export default function PlansPage({ user, onPlanChanged }) {
       <header className="page-header">
         <span className="eyebrow">PROFESIONALES</span>
         <h1>Elige tu plan</h1>
-        <p>Menor comisión y más productos según el plan que elijas.</p>
+        <p>
+          La comisión de tu plan se aplica a todo lo que vendes: productos de la
+          tienda y servicios.
+        </p>
+        {currentPlan !== "free" && expiresAt && (
+          <p style={{ marginTop: 8 }}>
+            Tu plan actual está activo hasta el <strong>{dateText(expiresAt)}</strong>.
+            Después vuelve al plan Gratis si no lo renuevas.
+          </p>
+        )}
       </header>
 
-      <div className="services-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+      <div
+        className="services-grid"
+        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}
+      >
         {plans.map((plan) => {
           const isCurrent = plan.id === currentPlan;
+          const isFree = Number(plan.price) <= 0;
+          const canRenew = isCurrent && !isFree;
+
           return (
             <article
               key={plan.id}
@@ -105,19 +170,23 @@ export default function PlansPage({ user, onPlanChanged }) {
               <h3 style={{ marginTop: 8 }}>{plan.name}</h3>
               <div style={{ fontSize: 28, fontWeight: 700, margin: "8px 0" }}>
                 ${plan.price}
-                <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>
-                  {plan.id.startsWith("weekly") ? "/semana" : plan.id.startsWith("annual") ? "/año" : "/mes"}
-                </span>
+                {!isFree && (
+                  <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>
+                    {periodLabel(plan.id)}
+                  </span>
+                )}
               </div>
 
               <p style={{ color: "var(--muted)", marginBottom: 12 }}>
-                Comisión: <strong>{plan.commission_rate}%</strong>
+                Comisión: <strong>{plan.commission_rate}%</strong> en ventas y servicios
               </p>
 
               <ul style={{ paddingLeft: 18, margin: "12px 0 20px", fontSize: 14 }}>
-                {(plan.features || []).filter((f) => !/comisi/i.test(f)).map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
+                {(plan.features || [])
+                  .filter((f) => !/comisi/i.test(f))
+                  .map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
                 {!(plan.features || []).some((f) => /producto/i.test(f)) && (
                   <li>
                     {plan.max_products === 999
@@ -125,24 +194,56 @@ export default function PlansPage({ user, onPlanChanged }) {
                       : `Hasta ${plan.max_products} productos`}
                   </li>
                 )}
+                {!isFree && <li>Pago único por {periodName(plan.id)}, sin renovación automática</li>}
               </ul>
 
-              <button
-                className={isCurrent ? "button outline" : "button primary"}
-                disabled={isCurrent || updating}
-                onClick={() => selectPlan(plan.id)}
-                style={{ width: "100%" }}
-              >
-                {isCurrent ? "Plan actual" : updating ? "Actualizando..." : "Elegir plan"}
-              </button>
+              {paying === plan.id ? (
+                verifying ? (
+                  <p style={{ color: "var(--muted)", textAlign: "center" }}>
+                    Verificando el pago...
+                  </p>
+                ) : (
+                  <>
+                    <PayPalCheckout
+                      amount={Number(plan.price)}
+                      description={`Plan ${plan.name} RobLoren (${periodName(plan.id)})`}
+                      customId={`plan:${plan.id}:${user?.id}`}
+                      onPaid={(details) => handlePaid(plan, details)}
+                    />
+                    <button
+                      className="button outline"
+                      style={{ width: "100%", marginTop: 10 }}
+                      onClick={() => setPaying(null)}
+                    >
+                      Cancelar
+                    </button>
+                  </>
+                )
+              ) : (
+                <button
+                  className={isCurrent && !canRenew ? "button outline" : "button primary"}
+                  disabled={!user?.id || isFree || verifying}
+                  onClick={() => setPaying(plan.id)}
+                  style={{ width: "100%" }}
+                >
+                  {isFree
+                    ? isCurrent
+                      ? "Plan actual"
+                      : "Incluido al vencer tu plan"
+                    : canRenew
+                    ? `Renovar · $${plan.price}`
+                    : `Elegir plan · $${plan.price}`}
+                </button>
+              )}
             </article>
           );
         })}
       </div>
 
       <p style={{ textAlign: "center", marginTop: 32, color: "var(--muted)", fontSize: 13 }}>
-        El pago de los planes se activará cuando conectemos el sistema de cobros.
-        Por ahora puedes cambiar de plan libremente para probar.
+        El plan se activa en cuanto PayPal confirma el pago. Si renuevas el mismo
+        plan, el tiempo se suma al que te queda; si cambias de plan, el nuevo
+        empieza hoy.
       </p>
     </main>
   );

@@ -93,11 +93,14 @@ export default function ProductForm({ user, onPublished }) {
     try {
       const { data: profile } = await supabase
         .from("profiles")
-        .select("plan_id")
+        .select("plan_id, plan_expires_at")
         .eq("id", user.id)
         .maybeSingle();
 
-      const planId = profile?.plan_id || "free";
+      const planExpired =
+        profile?.plan_expires_at &&
+        new Date(profile.plan_expires_at).getTime() < Date.now();
+      const planId = planExpired ? "free" : profile?.plan_id || "free";
 
       const { data: plan } = await supabase
         .from("plans")

@@ -24,7 +24,7 @@ function money(value) {
   return (Math.round(Number(value || 0) * 100) / 100).toFixed(2);
 }
 
-export default function PayPalCheckout({ amount, description, onPaid, onError }) {
+export default function PayPalCheckout({ amount, description, customId, onPaid, onError }) {
   const host = useRef(null);
   const paid = useRef(onPaid);
   const errorCb = useRef(onError);
@@ -92,7 +92,8 @@ export default function PayPalCheckout({ amount, description, onPaid, onError })
             actions.order.create({
               purchase_units: [
                 {
-                  description: description || "Compra en RobLoren",
+                  description: (description || "Compra en RobLoren").slice(0, 127),
+                  ...(customId ? { custom_id: String(customId).slice(0, 127) } : {}),
                   amount: {
                     currency_code: "USD",
                     value: money(amount),
@@ -157,7 +158,7 @@ export default function PayPalCheckout({ amount, description, onPaid, onError })
     return () => {
       alive = false;
     };
-  }, [amount, description]);
+  }, [amount, description, customId]);
 
   return (
     <div

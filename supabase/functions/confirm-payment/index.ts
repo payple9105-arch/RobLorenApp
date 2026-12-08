@@ -7,7 +7,7 @@ const corsHeaders = {
 };
 
 function money(value: number) {
-  return (Math.round(Number(value || 0) * 100) / 100).toFixed(2);
+  return Math.round(Number(value || 0) * 100) / 100;
 }
 
 async function getPayPalAccessToken() {
@@ -99,10 +99,12 @@ Deno.serve(async (req) => {
 
     const admin = createClient(supabaseUrl, serviceKey);
 
-    // Idempotencia: no procesar dos veces el mismo pago PayPal
+    // -------------------------------------------------
+    // 1. Idempotencia: no procesar el mismo pago dos veces
+    // -------------------------------------------------
     const { data: existing } = await admin
       .from("orders")
-      .select("id, status, total")
+      .select("id, status, total, product_id")
       .eq("paypal_order_id", paypalOrderId);
 
     if (existing && existing.length > 0) {
@@ -120,15 +122,44 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Verificar pago real en PayPal
+    // Un pago de PayPal solo se puede usar una vez (planes, servicios y tienda)
+    const { data: usedPayment } = await admin
+      .from("payments")
+      .select("kind")
+      .eq("paypal_order_id", paypalOrderId)
+      .maybeSingle();
+
+    if (usedPayment) {
+      return new Response(JSON.stringify({ error: "Este pago ya fue utilizado" }), {
+        status: 409,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // -------------------------------------------------
+    // 2. Verificar el pago real en PayPal
+    //    SOLO aceptamos COMPLETED (dinero capturado)
+    // -------------------------------------------------
     const paypalOrder = await fetchPayPalOrder(paypalOrderId);
     const status = String(paypalOrder?.status || "");
+    const captureStatus = String(
+      paypalOrder?.purchase_units?.[0]?.payments?.captures?.[0]?.status || ""
+    );
+    const customId = String(paypalOrder?.purchase_units?.[0]?.custom_id || "");
 
-    if (status !== "COMPLETED" && status !== "APPROVED") {
+    if (customId && customId !== `store:${user.id}`) {
+      return new Response(
+        JSON.stringify({ error: "El pago no corresponde a una compra de la tienda" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (status !== "COMPLETED" || captureStatus !== "COMPLETED") {
       return new Response(
         JSON.stringify({
-          error: "El pago de PayPal no está completado",
+          error: "El pago de PayPal no está completado (capturado)",
           paypal_status: status,
+          hint: "Solo se aceptan pagos con status COMPLETED",
         }),
         {
           status: 400,
@@ -137,6 +168,7 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Extraer importe real pagado
     const capture =
       paypalOrder?.purchase_units?.[0]?.payments?.captures?.[0] ||
       paypalOrder?.purchase_units?.[0];
@@ -162,7 +194,9 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Validar productos y recalcular total en servidor
+    // -------------------------------------------------
+    // 3. Validar productos y recalcular total en servidor
+    // -------------------------------------------------
     let expectedTotal = 0;
     const prepared: Array<{
       product_id: string;
@@ -170,8 +204,8 @@ Deno.serve(async (req) => {
       qty: number;
       unit_price: number;
       line_total: number;
-      stock: number | null;
       title: string;
+      has_stock_control: boolean;
     }> = [];
 
     for (const raw of items) {
@@ -205,22 +239,24 @@ Deno.serve(async (req) => {
         );
       }
 
-      if (product.stock !== null && product.stock !== undefined) {
-        if (Number(product.stock) < qty) {
-          return new Response(
-            JSON.stringify({
-              error: `Stock insuficiente para ${product.title}`,
-            }),
-            {
-              status: 400,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            }
-          );
-        }
+      // Chequeo preliminar de stock
+      const hasStockControl =
+        product.stock !== null && product.stock !== undefined;
+
+      if (hasStockControl && Number(product.stock) < qty) {
+        return new Response(
+          JSON.stringify({
+            error: `Stock insuficiente para "${product.title}"`,
+          }),
+          {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          }
+        );
       }
 
       const unit = Number(product.price || 0);
-      const line = unit * qty;
+      const line = money(unit * qty);
       expectedTotal += line;
 
       prepared.push({
@@ -229,11 +265,8 @@ Deno.serve(async (req) => {
         qty,
         unit_price: unit,
         line_total: line,
-        stock:
-          product.stock === null || product.stock === undefined
-            ? null
-            : Number(product.stock),
         title: product.title || "Producto",
+        has_stock_control: hasStockControl,
       });
     }
 
@@ -244,8 +277,8 @@ Deno.serve(async (req) => {
       });
     }
 
-    const expected = Number(money(expectedTotal));
-    const paid = Number(money(paidValue));
+    const expected = money(expectedTotal);
+    const paid = money(paidValue);
 
     // Tolerancia de 0.05 USD por redondeos
     if (Math.abs(expected - paid) > 0.05) {
@@ -262,13 +295,97 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Comisión por defecto 15% (ajustable por plan más adelante)
-    const defaultRate = 15;
+    // -------------------------------------------------
+    // 4. Crear pedidos + comisiones + descontar stock
+    //    (optimistic locking para evitar race conditions)
+    // -------------------------------------------------
+    const { error: claimError } = await admin.from("payments").insert({
+      paypal_order_id: paypalOrderId,
+      kind: "store",
+      user_id: user.id,
+      ref_id: null,
+      amount: paid,
+    });
+
+    if (claimError) {
+      return new Response(JSON.stringify({ error: "Este pago ya fue utilizado" }), {
+        status: 409,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Comisión según el plan vigente de cada vendedor
+    const rateCache = new Map<string, number>();
+    const sellerRate = async (sellerId: string) => {
+      if (rateCache.has(sellerId)) return rateCache.get(sellerId)!;
+      const { data: profile } = await admin
+        .from("profiles")
+        .select("plan_id, plan_expires_at")
+        .eq("id", sellerId)
+        .maybeSingle();
+      let planId = profile?.plan_id || "free";
+      if (
+        profile?.plan_expires_at &&
+        new Date(profile.plan_expires_at).getTime() < Date.now()
+      ) {
+        planId = "free";
+      }
+      const { data: plan } = await admin
+        .from("plans")
+        .select("commission_rate")
+        .eq("id", planId)
+        .maybeSingle();
+      const rate = Number(plan?.commission_rate ?? 12);
+      rateCache.set(sellerId, rate);
+      return rate;
+    };
+
     const createdOrders = [];
+    const warnings: string[] = [];
 
     for (const line of prepared) {
-      const commissionAmount =
-        Math.round(line.line_total * (defaultRate / 100) * 100) / 100;
+      // --- Descontar stock de forma segura ---
+      if (line.has_stock_control) {
+        // Leer stock actual
+        const { data: current } = await admin
+          .from("products")
+          .select("stock")
+          .eq("id", line.product_id)
+          .single();
+
+        if (!current || current.stock === null || current.stock === undefined) {
+          warnings.push(`No se pudo verificar stock de ${line.title}`);
+          continue;
+        }
+
+        const currentStock = Number(current.stock);
+        if (currentStock < line.qty) {
+          warnings.push(`Stock insuficiente para ${line.title}`);
+          continue;
+        }
+
+        const newStock = currentStock - line.qty;
+
+        // Optimistic locking: solo actualiza si el stock sigue siendo el mismo
+        const { data: updated, error: stockError } = await admin
+          .from("products")
+          .update({ stock: newStock })
+          .eq("id", line.product_id)
+          .eq("stock", currentStock) // clave para evitar race condition
+          .select("id")
+          .maybeSingle();
+
+        if (stockError || !updated) {
+          warnings.push(
+            `No se pudo descontar stock de ${line.title} (posible compra simultánea)`
+          );
+          continue;
+        }
+      }
+
+      // --- Crear pedido ---
+      const rate = await sellerRate(line.seller_id);
+      const commissionAmount = money(line.line_total * (rate / 100));
 
       const { data: order, error: orderError } = await admin
         .from("orders")
@@ -285,32 +402,53 @@ Deno.serve(async (req) => {
         .single();
 
       if (orderError) {
-        // Posible carrera de idempotencia
-        if (String(orderError.message || "").includes("duplicate")) {
+        if (
+          String(orderError.message || "")
+            .toLowerCase()
+            .includes("duplicate")
+        ) {
+          // Carrera de idempotencia → ignorar
           continue;
         }
-        throw orderError;
+        warnings.push(
+          `Error al crear pedido de ${line.title}: ${orderError.message}`
+        );
+        continue;
       }
 
       createdOrders.push(order);
 
-      // Comisión
-      await admin.from("commissions").insert({
+      // --- Crear comisión ---
+      const { error: commissionError } = await admin.from("commissions").insert({
         order_id: order.id,
         seller_id: line.seller_id,
+        product_id: line.product_id,
         amount: line.line_total,
         commission_amount: commissionAmount,
-        commission_rate: defaultRate,
+        commission_rate: rate,
         status: "pending",
       });
 
-      // Stock
-      if (line.stock !== null) {
-        await admin
-          .from("products")
-          .update({ stock: Math.max(0, line.stock - line.qty) })
-          .eq("id", line.product_id);
+      if (commissionError) {
+        console.error("Commission insert failed:", commissionError);
+        warnings.push(
+          `Pedido ${order.id} creado, pero falló la comisión: ${commissionError.message}`
+        );
       }
+    }
+
+    // Si no se creó ningún pedido, devolver error
+    if (createdOrders.length === 0) {
+      return new Response(
+        JSON.stringify({
+          error: "No se pudo registrar ningún pedido",
+          details: warnings,
+        }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
     }
 
     return new Response(
@@ -320,6 +458,7 @@ Deno.serve(async (req) => {
         paypal_status: status,
         paid,
         expected,
+        warnings: warnings.length > 0 ? warnings : undefined,
       }),
       {
         status: 200,

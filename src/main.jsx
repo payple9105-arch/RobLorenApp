@@ -1097,39 +1097,59 @@ const loadConversationContacts = async () => {
       return;
     }
 
-    const providerId =
-      selectedService.provider_id || selectedService.user_id || null;
     const orderId = details?.id || "";
+    if (!orderId) {
+      setRequestMessage("No se recibió el ID del pago de PayPal.");
+      return;
+    }
+
+    setRequestMessage("Verificando el pago en el servidor...");
 
     try {
-      const payload = {
-        service_id: selectedService.id,
-        client_id: loggedUser.id,
-        provider_id: providerId,
-        message: `Pago confirmado por PayPal ${orderId}. ${
-          offer.trim() || "Me interesa contratar este servicio."
-        }`,
-        status: "pending",
-      };
-      const { error } = await supabase
-        .from("service_requests")
-        .insert(payload)
-        .select()
-        .maybeSingle();
+      const { data, error } = await supabase.functions.invoke(
+        "confirm-service-payment",
+        {
+          body: {
+            paypal_order_id: orderId,
+            service_id: selectedService.id,
+            message: offer.trim(),
+          },
+        }
+      );
 
-      if (error) {
+      if (error || data?.error || !data?.ok) {
         setRequestMessage(
-          "El pago ya entró en PayPal. La solicitud no se pudo guardar en la página."
+          "El pago se hizo en PayPal, pero no se pudo verificar. Contacta soporte con el ID: " +
+            orderId
         );
+        showToast(data?.error || "No se pudo verificar el pago.", "error");
         return;
+      }
+
+      if (data.request) {
+        setRequests((current) => [
+          {
+            ...data.request,
+            service_title:
+              selectedService.service_title ||
+              selectedService.title ||
+              "Servicio solicitado",
+            provider_name: selectedService.provider_name,
+          },
+          ...current.filter((item) => item.id !== data.request.id),
+        ]);
       }
 
       setOffer("");
       setRequestMessage(
-        "Pago recibido correctamente. El profesional ya puede ver tu solicitud."
+        "Pago verificado. El profesional ya puede ver tu solicitud. El dinero se le entrega cuando marques el trabajo como completado."
       );
+      showToast("Pago verificado correctamente", "success");
     } catch {
-      setRequestMessage("El pago ya entró en PayPal.");
+      setRequestMessage(
+        "El pago se hizo en PayPal, pero no se pudo verificar. Contacta soporte con el ID: " +
+          orderId
+      );
     }
   };
 
@@ -3541,13 +3561,14 @@ const submitReview = async (request) => {
                   <strong> ${money(Number(service.price) * 1.01)}</strong>
                 </p>
                 <p className="secure-note">
-                  El profesional también aporta 1%. De este trabajo recibe $
-                  {money(Number(service.price) * 0.99)}.
+                  El profesional recibe el pago (menos la comisión de su plan) cuando
+                  marques el trabajo como completado.
                 </p>
                 {loggedUser ? (
                   <PayPalCheckout
                     amount={Number(service.price) * 1.01}
                     description={`${service.service_title || service.title || "Servicio RobLoren"} + comisión 1%`}
+                    customId={`service:${service.id}:${loggedUser.id}`}
                     onPaid={confirmPayPalPayment}
                   />
                 ) : (
@@ -3659,12 +3680,17 @@ const submitReview = async (request) => {
               disabled={
                 updatingRequest === request.id
               }
-              onClick={() =>
-                changeRequestStatus(
-                  request.id,
-                  "rejected"
-                )
-              }
+              onClick={() => {
+                if (
+                  request.payment_status === "paid" &&
+                  !window.confirm(
+                    "Este cliente ya pagó por la web. Si rechazas, habrá que devolverle el dinero. ¿Rechazar de todos modos?"
+                  )
+                ) {
+                  return;
+                }
+                changeRequestStatus(request.id, "rejected");
+              }}
             >
               Rechazar
             </button>
@@ -3704,12 +3730,36 @@ const submitReview = async (request) => {
           </div>
         )}
 
+      {request.payment_status === "paid" && (
+        <p className="secure-note">
+          💳 Pagado ${money(request.amount_paid)} ·{" "}
+          {request.status === "completed"
+            ? "trabajo terminado"
+            : "el dinero queda retenido hasta que el cliente confirme el trabajo (o 7 días después de marcarlo como completado)"}
+        </p>
+      )}
+
       {/* ACCIONES DEL CLIENTE */}
       {isClient &&
         request.status === "accepted" && (
           <div className="request-actions">
             <button
               className="button primary"
+              disabled={updatingRequest === request.id}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "¿Confirmas que el trabajo está terminado? Si pagaste por la web, el dinero se entregará al profesional."
+                  )
+                ) {
+                  changeRequestStatus(request.id, "completed");
+                }
+              }}
+            >
+              ✓ Confirmar trabajo terminado
+            </button>
+            <button
+              className="button outline"
               onClick={() =>
                 openMessaging({
                   id: request.provider_id,

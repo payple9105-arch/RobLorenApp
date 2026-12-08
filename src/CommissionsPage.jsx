@@ -105,12 +105,7 @@ export default function CommissionsPage({ user }) {
         return;
       }
 
-      await supabase
-        .from("commissions")
-        .update({ status: "payout_requested" })
-        .eq("seller_id", user.id)
-        .eq("status", "released");
-
+      // El servidor recalcula el importe y reserva las comisiones.
       // Intento de pago automático vía Edge Function
       const { data: fnData, error: fnError } = await supabase.functions.invoke(
         "process-payout",
@@ -344,7 +339,7 @@ export default function CommissionsPage({ user }) {
                   </span>
                 </div>
                 <p style={{ margin: "8px 0 4px", fontSize: 14 }}>
-                  Venta: ${Number(c.amount || 0).toFixed(2)}
+                  {c.service_request_id ? "Servicio" : "Venta"}: ${Number(c.amount || 0).toFixed(2)}
                   {c.commission_rate != null && ` · Comisión ${c.commission_rate}%`}
                 </p>
                 <small style={{ color: "var(--muted)" }}>

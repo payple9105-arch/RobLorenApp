@@ -227,6 +227,7 @@ export default function CartPage({ user, onBack }) {
                   <PayPalCheckout
                     amount={total}
                     description={`Carrito RobLoren (${cart.length} productos)`}
+                    customId={user?.id ? `store:${user.id}` : undefined}
                     onPaid={handlePaid}
                     onError={() =>
                       setMessage("Error en el pago. Inténtalo de nuevo.")

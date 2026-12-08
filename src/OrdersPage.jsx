@@ -74,10 +74,8 @@ export default function OrdersPage({ user }) {
       return;
     }
 
-    await supabase
-      .from("commissions")
-      .update({ status: "released" })
-      .eq("order_id", orderId);
+    // La base de datos libera el pago al vendedor automáticamente
+    // cuando el comprador marca el pedido como recibido.
 
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status: "completed" } : o))
