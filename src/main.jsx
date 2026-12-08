@@ -494,6 +494,7 @@ const [sendingRequest, setSendingRequest] = useState(false);
   const [offer, setOffer] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const pendingAnchor = useRef(null);
 
   const updateForm = (field, value) => {
     setForm((current) => ({
@@ -1948,8 +1949,20 @@ const submitReview = async (request) => {
   }, [selectedService]);
   // Al cambiar de pantalla, empezar arriba y cerrar el menú.
   useEffect(() => {
-    window.scrollTo({ top: 0 });
     setMenuOpen(false);
+    const anchor = pendingAnchor.current;
+    pendingAnchor.current = null;
+
+    if (anchor) {
+      // Esperar a que la pantalla nueva esté dibujada antes de bajar.
+      window.setTimeout(() => {
+        document
+          .getElementById(anchor)
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
   }, [page]);
 
   // En el chat, mostrar siempre el último mensaje.
@@ -2020,23 +2033,25 @@ const submitReview = async (request) => {
     (request) => request.status === "accepted"
   ).length;
   const go = (next, anchor) => {
-    setPage(next);
     setMenuOpen(false);
-    window.setTimeout(() => {
+
+    // "Tienda" desde el menú siempre abre la lista, no el último producto.
+    if (next === "store") setSelectedProduct(null);
+
+    if (next === page) {
+      // Misma pantalla: el efecto de cambio de página no se dispara.
       if (anchor) {
         document
           .getElementById(anchor)
-          ?.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-          });
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
-        window.scrollTo({
-          top: 0,
-          behavior: "smooth",
-        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
       }
-    }, 30);
+      return;
+    }
+
+    pendingAnchor.current = anchor || null;
+    setPage(next);
   };
 
   const Header = () => (
@@ -2660,8 +2675,10 @@ const submitReview = async (request) => {
 
       <div className="results-heading">
         <strong>
-          {filteredServices.length} servicios
-          encontrados
+          {filteredServices.length}{" "}
+          {filteredServices.length === 1
+            ? "servicio encontrado"
+            : "servicios encontrados"}
         </strong>
 
         {(search || category !== "Todas") && (

@@ -1,6 +1,7 @@
 import { showToast } from "./toast";
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
+import { mediaUrl } from "./mediaUrl";
 import PayPalCheckout from "./PayPalCheckout";
 import { notifyOrder } from "./notify";
 
@@ -143,7 +144,7 @@ export default function ProductDetailPage({
       <div className="offer-layout">
         <div>
           <img
-            src={product.image_url || `${import.meta.env.BASE_URL}media/design.jpg`}
+            src={mediaUrl(product.image_url)}
             alt={product.title}
             style={{
               width: "100%",

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
+import { mediaUrl } from "./mediaUrl";
 
 const categories = [
   "Todas",
@@ -282,7 +283,7 @@ export default function StorePage({ onViewProduct, onAddToCart }) {
                   }}
                 >
                   <img
-                    src={product.image_url || `${import.meta.env.BASE_URL}media/design.jpg`}
+                    src={mediaUrl(product.image_url)}
                     alt={product.title}
                     style={{
                       width: "100%",
