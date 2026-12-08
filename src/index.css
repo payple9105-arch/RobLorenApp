@@ -1762,6 +1762,8 @@ label {
 .pro-profile-id {
   display: grid;
   gap: 2px;
+  /* Solo la foto se monta sobre la portada; el texto queda debajo. */
+  padding-top: 60px;
   padding-bottom: 8px;
   min-width: 0;
 }
@@ -3157,6 +3159,10 @@ label {
     padding: 0 20px;
   }
 
+  .pro-profile-id {
+    padding-top: 0;
+  }
+
   .pro-profile-stats {
     margin: 18px 20px 0;
   }
@@ -3170,10 +3176,38 @@ label {
     padding: 20px;
   }
 
+  /* En el chat del móvil, dejar todo el alto para la conversación. */
+  .messages-page {
+    padding: 12px 0 0;
+  }
+
+  .messages-page .page-header {
+    margin-bottom: 10px;
+  }
+
+  .messages-page .page-header .eyebrow,
+  .messages-page .page-header p {
+    display: none;
+  }
+
+  .messages-page .page-header h1 {
+    font-size: 24px;
+  }
+
   .messages-layout {
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);
-    height: calc(100vh - 230px);
+    height: calc(100vh - 62px - 68px - 70px);
+    height: calc(100dvh - 62px - 68px - env(safe-area-inset-bottom, 0px) - 70px);
+    min-height: 360px;
+  }
+
+  body:has(.messages-page) .whatsapp-float {
+    display: none;
+  }
+
+  body:has(.messages-page) .footer {
+    display: none;
   }
 
   .contacts-panel {

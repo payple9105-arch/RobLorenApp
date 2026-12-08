@@ -115,10 +115,16 @@ export default function PlansPage({ user, onPlanChanged }) {
               </p>
 
               <ul style={{ paddingLeft: 18, margin: "12px 0 20px", fontSize: 14 }}>
-                {(plan.features || []).map((f) => (
+                {(plan.features || []).filter((f) => !/comisi/i.test(f)).map((f) => (
                   <li key={f}>{f}</li>
                 ))}
-                <li>Hasta {plan.max_products === 999 ? "ilimitados" : plan.max_products} productos</li>
+                {!(plan.features || []).some((f) => /producto/i.test(f)) && (
+                  <li>
+                    {plan.max_products === 999
+                      ? "Productos ilimitados"
+                      : `Hasta ${plan.max_products} productos`}
+                  </li>
+                )}
               </ul>
 
               <button
