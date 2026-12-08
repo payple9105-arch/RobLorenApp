@@ -196,31 +196,16 @@ Deno.serve(async (req) => {
     const batchStatus = String(payoutJson?.batch_header?.batch_status || "");
     const paypalBatchId = payoutJson?.batch_header?.payout_batch_id;
 
-    if (batchStatus === "SUCCESS") {
-      await admin
-        .from("payout_requests")
-        .update({
-          status: "paid",
-          paid_at: new Date().toISOString(),
-          notes: `paypal_batch_id=${paypalBatchId}; status=SUCCESS`,
-        })
-        .eq("id", payoutId);
-
-      await admin
-        .from("commissions")
-        .update({ status: "paid" })
-        .in("id", claimedIds);
-    } else {
-      // PENDING / PROCESSING u otro: PayPal aceptó el envío. Queda en proceso
-      // con las comisiones reservadas para no pagar dos veces.
-      await admin
-        .from("payout_requests")
-        .update({
-          status: "processing",
-          notes: `paypal_batch_id=${paypalBatchId}; status=${batchStatus}`,
-        })
-        .eq("id", payoutId);
-    }
+    // PayPal aceptó el envío. Queda "en proceso" con las comisiones reservadas;
+    // check-payout-status lo marca como pagado cuando PayPal confirma ESTE pago
+    // (el lote puede salir bien aunque el pago quede sin reclamar o se devuelva).
+    await admin
+      .from("payout_requests")
+      .update({
+        status: "processing",
+        notes: `paypal_batch_id=${paypalBatchId}; status=${batchStatus}`,
+      })
+      .eq("id", payoutId);
 
     return reply({
       ok: true,

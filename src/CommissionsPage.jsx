@@ -15,7 +15,31 @@ export default function CommissionsPage({ user }) {
 
   useEffect(() => {
     if (!user?.id) return;
-    load();
+    let alive = true;
+
+    (async () => {
+      await load();
+
+      // Preguntar a PayPal por los retiros que siguen en proceso
+      const { data: processing } = await supabase
+        .from("payout_requests")
+        .select("id")
+        .eq("seller_id", user.id)
+        .eq("status", "processing")
+        .limit(1);
+
+      if (!alive || !processing?.length) return;
+
+      const { data } = await supabase.functions.invoke("check-payout-status", {
+        body: {},
+      });
+
+      if (alive && data?.updated?.length) await load();
+    })();
+
+    return () => {
+      alive = false;
+    };
   }, [user]);
 
   const netOf = (c) =>
