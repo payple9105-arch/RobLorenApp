@@ -1,3 +1,4 @@
+import { showToast } from "./toast";
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 
@@ -63,13 +64,13 @@ export default function CommissionsPage({ user }) {
 
   const requestPayout = async () => {
     if (available <= 0.01) {
-      alert("No tienes saldo disponible para retirar.");
+      showToast("No tienes saldo disponible para retirar.");
       return;
     }
 
     const email = paypalEmail.trim();
     if (!email || !email.includes("@")) {
-      alert("Escribe un correo de PayPal válido.");
+      showToast("Escribe un correo de PayPal válido.");
       return;
     }
 
@@ -97,7 +98,7 @@ export default function CommissionsPage({ user }) {
         .single();
 
       if (payoutError) {
-        alert(
+        showToast(
           "No se pudo crear la solicitud. Ejecuta el SQL de payouts en Supabase.\n" +
             payoutError.message
         );
@@ -118,19 +119,19 @@ export default function CommissionsPage({ user }) {
 
       if (fnError) {
         console.error(fnError);
-        alert(
+        showToast(
           "Solicitud creada, pero el pago automático aún no está configurado o falló.\n" +
             "Revisa los secrets de Supabase y que Payouts esté activo en PayPal.\n" +
             (fnError.message || "")
         );
       } else if (fnData?.error) {
-        alert(
+        showToast(
           "Solicitud creada. PayPal respondió: " +
             (fnData.error || "error") +
             "\nPuedes procesarla manualmente si hace falta."
         );
       } else {
-        alert(
+        showToast(
           "¡Retiro enviado! PayPal está procesando el pago a " +
             email +
             "."
@@ -141,7 +142,7 @@ export default function CommissionsPage({ user }) {
       await load();
     } catch (err) {
       console.error(err);
-      alert("Error al solicitar el retiro.");
+      showToast("Error al solicitar el retiro.");
     } finally {
       setSubmitting(false);
     }

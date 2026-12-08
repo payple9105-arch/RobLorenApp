@@ -282,7 +282,7 @@ export default function StorePage({ onViewProduct, onAddToCart }) {
                   }}
                 >
                   <img
-                    src={product.image_url || "/media/design.jpg"}
+                    src={product.image_url || `${import.meta.env.BASE_URL}media/design.jpg`}
                     alt={product.title}
                     style={{
                       width: "100%",

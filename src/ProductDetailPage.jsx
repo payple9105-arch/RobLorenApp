@@ -1,3 +1,4 @@
+import { showToast } from "./toast";
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 import PayPalCheckout from "./PayPalCheckout";
@@ -142,7 +143,7 @@ export default function ProductDetailPage({
       <div className="offer-layout">
         <div>
           <img
-            src={product.image_url || "/media/design.jpg"}
+            src={product.image_url || `${import.meta.env.BASE_URL}media/design.jpg`}
             alt={product.title}
             style={{
               width: "100%",
@@ -225,7 +226,7 @@ export default function ProductDetailPage({
                 onClick={() => {
                   const productWithQty = { ...product, qty };
                   onAddToCart?.(productWithQty);
-                  alert(
+                  showToast(
                     `${qty} producto${qty > 1 ? "s" : ""} añadido${qty > 1 ? "s" : ""} al carrito`
                   );
                 }}

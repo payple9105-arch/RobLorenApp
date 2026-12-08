@@ -1,3 +1,4 @@
+import { showToast } from "./toast";
 import React, { useState } from "react";
 
 export default function Register() {
@@ -6,7 +7,7 @@ export default function Register() {
   const handleSubmit = (event) => {
     event.preventDefault();
 
-    alert(
+    showToast(
       `Registro iniciado como ${
         role === "cliente" ? "Cliente" : "Profesional"
       }.`

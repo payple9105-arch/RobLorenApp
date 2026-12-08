@@ -1,3 +1,4 @@
+import { showToast } from "./toast";
 import React, { useEffect, useRef } from "react";
 
 const PAYPAL_CLIENT_ID =
@@ -54,7 +55,7 @@ export default function PayPalCheckout({ amount, description, onPaid, onError })
           "font-size:12px;font-weight:600;color:#5d6b80;text-align:center;";
         paypalLabel.textContent = "PayPal";
         const paypalSlot = document.createElement("div");
-        paypalSlot.id = "paypal-btn-slot";
+        
         paypalBox.appendChild(paypalLabel);
         paypalBox.appendChild(paypalSlot);
         wrapper.appendChild(paypalBox);
@@ -73,7 +74,7 @@ export default function PayPalCheckout({ amount, description, onPaid, onError })
           "font-size:12px;font-weight:600;color:#5d6b80;text-align:center;";
         cardLabel.textContent = "Tarjeta (Visa / Mastercard)";
         const cardSlot = document.createElement("div");
-        cardSlot.id = "card-btn-slot";
+        
         cardBox.appendChild(cardLabel);
         cardBox.appendChild(cardSlot);
         wrapper.appendChild(cardBox);
@@ -106,13 +107,13 @@ export default function PayPalCheckout({ amount, description, onPaid, onError })
             } catch (err) {
               console.error(err);
               errorCb.current?.(err);
-              alert("No se pudo completar el pago. Inténtalo de nuevo.");
+              showToast("No se pudo completar el pago. Inténtalo de nuevo.");
             }
           },
           onError: (err) => {
             console.error(err);
             errorCb.current?.(err);
-            alert("Ocurrió un error con el pago. Inténtalo de nuevo.");
+            showToast("Ocurrió un error con el pago. Inténtalo de nuevo.");
           },
         };
 
@@ -131,14 +132,14 @@ export default function PayPalCheckout({ amount, description, onPaid, onError })
         const renders = [];
 
         if (paypalBtn.isEligible()) {
-          renders.push(paypalBtn.render("#paypal-btn-slot"));
+          renders.push(paypalBtn.render(paypalSlot));
         } else {
           paypalSlot.innerHTML =
             '<div style="padding:12px;background:#f5f7fb;border-radius:10px;text-align:center;font-size:13px;color:#5d6b80;">PayPal no disponible</div>';
         }
 
         if (cardBtn.isEligible()) {
-          renders.push(cardBtn.render("#card-btn-slot"));
+          renders.push(cardBtn.render(cardSlot));
         } else {
           cardSlot.innerHTML =
             '<div style="padding:12px;background:#f5f7fb;border-radius:10px;text-align:center;font-size:13px;color:#5d6b80;">Pago con tarjeta disponible en breve</div>';

@@ -1,3 +1,4 @@
+import { showToast } from "./toast";
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { notifyOrder } from "./notify";
@@ -68,7 +69,7 @@ export default function OrdersPage({ user }) {
       .eq("buyer_id", user.id);
 
     if (orderError) {
-      alert("Error al marcar el pedido: " + orderError.message);
+      showToast("Error al marcar el pedido: " + orderError.message);
       setUpdating(null);
       return;
     }
@@ -94,7 +95,7 @@ export default function OrdersPage({ user }) {
     setReviewingOrderId(orderId);
     setReviewRating(0);
     setReviewComment("");
-    alert(
+    showToast(
       "Pedido marcado como recibido. El pago se ha liberado al vendedor. ¡Puedes dejar una reseña!"
     );
   };
@@ -102,7 +103,7 @@ export default function OrdersPage({ user }) {
   const submitReview = async (order) => {
     if (!user?.id || !order?.id) return;
     if (reviewRating < 1 || reviewRating > 5) {
-      alert("Elige una calificación de 1 a 5 estrellas.");
+      showToast("Elige una calificación de 1 a 5 estrellas.");
       return;
     }
 
@@ -140,7 +141,7 @@ export default function OrdersPage({ user }) {
             .single();
 
           if (error2) {
-            alert(
+            showToast(
               "No se pudo guardar la reseña. Ejecuta el SQL de reseñas en Supabase.\n" +
                 error2.message
             );
@@ -152,7 +153,7 @@ export default function OrdersPage({ user }) {
             [order.id]: data2 || { rating: reviewRating, comment: reviewComment },
           }));
         } else {
-          alert("No se pudo guardar la reseña: " + error.message);
+          showToast("No se pudo guardar la reseña: " + error.message);
           return;
         }
       } else {
@@ -165,10 +166,10 @@ export default function OrdersPage({ user }) {
       setReviewingOrderId(null);
       setReviewRating(0);
       setReviewComment("");
-      alert("¡Gracias! Tu reseña se publicó correctamente.");
+      showToast("¡Gracias! Tu reseña se publicó correctamente.");
     } catch (err) {
       console.error(err);
-      alert("Error al enviar la reseña.");
+      showToast("Error al enviar la reseña.");
     } finally {
       setSavingReview(false);
     }
@@ -209,9 +210,9 @@ export default function OrdersPage({ user }) {
         });
       }
 
-      alert("Disputa abierta. El equipo de RobLoren revisará el caso.");
+      showToast("Disputa abierta. El equipo de RobLoren revisará el caso.");
     } else {
-      alert("No se pudo abrir la disputa.");
+      showToast("No se pudo abrir la disputa.");
     }
 
     setUpdating(null);

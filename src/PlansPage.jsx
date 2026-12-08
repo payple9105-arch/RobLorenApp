@@ -1,3 +1,4 @@
+import { showToast } from "./toast";
 import React, { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 
@@ -50,9 +51,9 @@ export default function PlansPage({ user, onPlanChanged }) {
     if (!error) {
       setCurrentPlan(planId);
       onPlanChanged?.(planId);
-      alert("Plan actualizado correctamente");
+      showToast("Plan actualizado correctamente");
     } else {
-      alert("No se pudo actualizar el plan");
+      showToast("No se pudo actualizar el plan");
     }
   };
 

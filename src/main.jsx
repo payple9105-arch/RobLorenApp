@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { showToast } from "./toast";
 import ReactDOM from "react-dom/client";
 import { supabase } from "./supabaseClient";
 import "./index.css";
@@ -18,106 +19,10 @@ import CartPage, { addToCart } from "./CartPage";
 import OrdersPage from "./OrdersPage";
 import LegalPage from "./LegalPage";
 import WhatsAppButton from "./WhatsAppButton";
-
-const PAYPAL_CLIENT_ID =
-  "BAA_Ux_XQQKppjplmdc2V6jZZGOlSQATrlf2UKoc4Pi1lRIbKqtejqk2di8a9hRJ5e0xZFL46K_xfEYt-I";
-
-function loadPayPal() {
-  if (window.paypal) return Promise.resolve(window.paypal);
-  if (window.__roblorenPayPal) return window.__roblorenPayPal;
-
-  window.__roblorenPayPal = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = `https://www.paypal.com/sdk/js?client-id=${PAYPAL_CLIENT_ID}&currency=USD&intent=capture&enable-funding=card,paylater`;
-    script.async = true;
-    script.onload = () => resolve(window.paypal);
-    script.onerror = () => reject(new Error("PayPal no cargó"));
-    document.head.appendChild(script);
-  });
-
-  return window.__roblorenPayPal;
-}
+import PayPalCheckout from "./PayPalCheckout";
 
 function money(value) {
   return (Math.round(Number(value || 0) * 100) / 100).toFixed(2);
-}
-
-function PayPalCheckout({ amount, description, onPaid }) {
-  const host = useRef(null);
-  const paid = useRef(onPaid);
-  paid.current = onPaid;
-
-  useEffect(() => {
-    let alive = true;
-
-    loadPayPal()
-      .then((paypal) => {
-        if (!alive || !host.current || !paypal) return;
-        host.current.innerHTML = "";
-
-        const orderConfig = {
-          createOrder: (_data, actions) =>
-            actions.order.create({
-              purchase_units: [
-                {
-                  description: description || "Compra en RobLoren",
-                  amount: {
-                    currency_code: "USD",
-                    value: money(amount),
-                  },
-                },
-              ],
-            }),
-          onApprove: async (_data, actions) => {
-            try {
-              const details = await actions.order.capture();
-              paid.current?.(details);
-            } catch (err) {
-              console.error(err);
-              alert("No se pudo completar el pago. Inténtalo de nuevo.");
-            }
-          },
-          onError: () => {
-            alert("Ocurrió un error con el pago. Inténtalo de nuevo.");
-          },
-        };
-
-        const paypalBtn = paypal.Buttons({
-          ...orderConfig,
-          fundingSource: paypal.FUNDING.PAYPAL,
-          style: { shape: "rect", color: "gold", label: "paypal", height: 48 },
-        });
-
-        const cardBtn = paypal.Buttons({
-          ...orderConfig,
-          fundingSource: paypal.FUNDING.CARD,
-          style: { shape: "rect", color: "black", label: "pay", height: 48 },
-        });
-
-        const renders = [];
-        if (paypalBtn.isEligible()) renders.push(paypalBtn.render(host.current));
-        if (cardBtn.isEligible()) renders.push(cardBtn.render(host.current));
-
-        return Promise.all(renders);
-      })
-      .catch(() => {
-        if (host.current) {
-          host.current.textContent = "No se pudo cargar PayPal. Recarga la página.";
-        }
-      });
-
-    return () => {
-      alive = false;
-    };
-  }, [amount, description]);
-
-  return (
-    <div
-      className="paypal-slot"
-      ref={host}
-      style={{ minHeight: 110, display: "grid", gap: 10 }}
-    />
-  );
 }
 
 const categories = [
@@ -322,6 +227,23 @@ function makeUser(user, profile = null) {
     location: profile?.location || "",
     skills: profile?.skills || "",
   };
+}
+
+const APP_URL = `${window.location.origin}${import.meta.env.BASE_URL}`;
+
+function timeText(date) {
+  if (!date) return "";
+
+  try {
+    return new Date(date).toLocaleString("es-ES", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
 }
 
 function statusText(status) {
@@ -800,9 +722,7 @@ const [sendingRequest, setSendingRequest] = useState(false);
         data: providerData,
       } = await supabase
         .from("profiles")
-        .select(
-          "id, full_name, username, name, profession"
-        )
+        .select("*")
         .in("id", providerIds);
 
       providers = providerData || [];
@@ -925,9 +845,7 @@ const loadConversationContacts = async () => {
       error: profilesError,
     } = await supabase
       .from("profiles")
-      .select(
-        "id, full_name, username, name, profession"
-      )
+      .select("*")
       .in("id", contactIds);
 
     if (profilesError || !profiles) {
@@ -1012,7 +930,7 @@ const loadConversationContacts = async () => {
     error
   );
 
-  alert(
+  showToast(
     "No se pudo enviar el mensaje:\n\n" +
       error.message
   );
@@ -1027,7 +945,7 @@ const loadConversationContacts = async () => {
 
       setMessageText("");
     } catch {
-      alert("Ocurrió un error al enviar el mensaje.");
+      showToast("Ocurrió un error al enviar el mensaje.");
     } finally {
       setSendingMessage(false);
     }
@@ -1047,14 +965,14 @@ const loadConversationContacts = async () => {
       null;
 
     if (!contactId) {
-      alert(
+      showToast(
         "Este servicio todavía no está asociado a un profesional registrado."
       );
       return;
     }
 
     if (contactId === loggedUser.id) {
-      alert(
+      showToast(
         "No puedes iniciar una conversación contigo mismo."
       );
       return;
@@ -1144,7 +1062,14 @@ const loadConversationContacts = async () => {
         );
       } else {
         setRequests((current) => [
-          data || payload,
+          {
+            ...(data || payload),
+            service_title:
+              selectedService.service_title ||
+              selectedService.title ||
+              "Servicio solicitado",
+            provider_name: selectedService.provider_name,
+          },
           ...current,
         ]);
 
@@ -1229,7 +1154,7 @@ const loadConversationContacts = async () => {
         error
       );
 
-      alert(
+      showToast(
         "No se pudo actualizar la solicitud:\n\n" +
           error.message
       );
@@ -1238,7 +1163,7 @@ const loadConversationContacts = async () => {
     }
 
     if (!data) {
-      alert(
+      showToast(
         "La solicitud no se pudo actualizar. " +
           "Supabase no devolvió ningún registro."
       );
@@ -1257,7 +1182,7 @@ const loadConversationContacts = async () => {
       )
     );
 
-    alert(
+    showToast(
       `Solicitud actualizada: ${statusText(
         data.status
       )}`
@@ -1268,7 +1193,7 @@ const loadConversationContacts = async () => {
       error
     );
 
-    alert(
+    showToast(
       "Ocurrió un error al actualizar la solicitud:\n\n" +
         (error?.message || "Error desconocido")
     );
@@ -1283,7 +1208,7 @@ const submitReview = async (request) => {
   }
 
   if (reviewRating < 1 || reviewRating > 5) {
-    alert(
+    showToast(
       "Selecciona una valoración de 1 a 5 estrellas."
     );
     return;
@@ -1310,7 +1235,7 @@ const submitReview = async (request) => {
         error
       );
 
-      alert(
+      showToast(
         "No se pudo publicar la valoración:\n\n" +
           error.message
       );
@@ -1331,7 +1256,7 @@ const submitReview = async (request) => {
     setReviewRating(0);
     setReviewComment("");
 
-    alert(
+    showToast(
       "⭐ Valoración publicada correctamente."
     );
   } catch (error) {
@@ -1340,7 +1265,7 @@ const submitReview = async (request) => {
       error
     );
 
-    alert(
+    showToast(
       "Ocurrió un error al publicar la valoración."
     );
   } finally {
@@ -1352,12 +1277,12 @@ const submitReview = async (request) => {
     if (!loggedUser || !file) return;
 
     if (!file.type.startsWith("image/")) {
-      alert("Elige una imagen.");
+      showToast("Elige una imagen.");
       return;
     }
 
     if (file.size > 8 * 1024 * 1024) {
-      alert("La imagen es muy grande. Usa una de menos de 8 MB.");
+      showToast("La imagen es muy grande. Usa una de menos de 8 MB.");
       return;
     }
 
@@ -1382,7 +1307,7 @@ const submitReview = async (request) => {
         .eq("id", loggedUser.id)
         .then(() => {});
     } catch (error) {
-      alert(error?.message || "No se pudo usar esa imagen.");
+      showToast(error?.message || "No se pudo usar esa imagen.");
     }
   };
 
@@ -1390,12 +1315,12 @@ const submitReview = async (request) => {
   if (!loggedUser) return;
 
   if (!profileForm.full_name.trim()) {
-    alert("Escribe tu nombre completo.");
+    showToast("Escribe tu nombre completo.");
     return;
   }
 
   if (!profileForm.username.trim()) {
-    alert("Escribe un nombre de usuario.");
+    showToast("Escribe un nombre de usuario.");
     return;
   }
 
@@ -1423,7 +1348,7 @@ const submitReview = async (request) => {
         error
       );
 
-      alert(
+      showToast(
         "No se pudo guardar el perfil:\n\n" +
           error.message
       );
@@ -1432,7 +1357,7 @@ const submitReview = async (request) => {
     }
 
     if (!data) {
-      alert(
+      showToast(
         "El perfil no se pudo actualizar. " +
           "Supabase no devolvió ningún registro."
       );
@@ -1455,14 +1380,14 @@ const submitReview = async (request) => {
 
     await loadServices();
 
-    alert("Perfil actualizado correctamente.");
+    showToast("Perfil actualizado correctamente.");
   } catch (error) {
     console.error(
       "Error inesperado:",
       error
     );
 
-    alert(
+    showToast(
       "Ocurrió un error al guardar el perfil:\n\n" +
         (error?.message || "Error desconocido")
     );
@@ -1475,22 +1400,22 @@ const submitReview = async (request) => {
     const password = authForm.password;
 
     if (!profileForm.full_name.trim()) {
-      alert("Escribe tu nombre.");
+      showToast("Escribe tu nombre.");
       return;
     }
 
     if (!profileForm.username.trim()) {
-      alert("Escribe un nombre de usuario.");
+      showToast("Escribe un nombre de usuario.");
       return;
     }
 
     if (!email) {
-      alert("Escribe tu correo electrónico.");
+      showToast("Escribe tu correo electrónico.");
       return;
     }
 
     if (!password || password.length < 6) {
-      alert(
+      showToast(
         "La contraseña debe tener al menos 6 caracteres."
       );
       return;
@@ -1510,12 +1435,12 @@ const submitReview = async (request) => {
               username:
                 profileForm.username.trim(),
             },
-            emailRedirectTo: window.location.origin,
+            emailRedirectTo: APP_URL,
           },
         });
 
       if (error) {
-        alert(error.message);
+        showToast(error.message);
         return;
       }
 
@@ -1523,17 +1448,19 @@ const submitReview = async (request) => {
         setAuthForm(defaultAuthForm);
 
         if (!data.session) {
-          alert(
-            "Cuenta creada. Revisa tu correo electrónico y haz clic en el enlace de confirmación para activar tu cuenta."
+          showToast(
+            "Cuenta creada correctamente. Revisa tu correo electrónico y haz clic en el enlace de confirmación para activar tu cuenta.",
+            "success"
           );
-          setPage("login");
+          setAccountMode("login");
+          setPage("account");
         } else {
           await refreshUser(data.user);
           setPage("home");
         }
       }
     } catch {
-      alert("Ocurrió un error al crear la cuenta.");
+      showToast("Ocurrió un error al crear la cuenta.");
     } finally {
       setAuthLoading(false);
     }
@@ -1544,7 +1471,7 @@ const submitReview = async (request) => {
     const password = authForm.password;
 
     if (!email || !password) {
-      alert("Escribe tu correo y contraseña.");
+      showToast("Escribe tu correo y contraseña.");
       return;
     }
 
@@ -1558,7 +1485,7 @@ const submitReview = async (request) => {
         });
 
       if (error) {
-        alert(error.message);
+        showToast(error.message);
         return;
       }
 
@@ -1570,7 +1497,7 @@ const submitReview = async (request) => {
         setPage("home");
       }
     } catch {
-      alert("Ocurrió un error al iniciar sesión.");
+      showToast("Ocurrió un error al iniciar sesión.");
     } finally {
       setAuthLoading(false);
     }
@@ -1579,7 +1506,7 @@ const submitReview = async (request) => {
    const requestPasswordReset = async () => {
     const email = authForm.email.trim();
     if (!email) {
-      alert(
+      showToast(
         "Escribe tu correo electrónico para recuperar tu contraseña."
       );
       return;
@@ -1591,17 +1518,17 @@ const submitReview = async (request) => {
           redirectTo: `${window.location.origin}${import.meta.env.BASE_URL}`,
         });
       if (error) {
-        alert(
+        showToast(
           "No se pudo enviar el correo: " + error.message
         );
         return;
       }
       setAccountMode("login");
-      alert(
+      showToast(
         "Si existe una cuenta con ese correo, recibirás un enlace para restablecer tu contraseña. Revisa también la carpeta de spam."
       );
     } catch (error) {
-      alert(
+      showToast(
         "Ocurrió un error: " +
           (error?.message || "Error desconocido")
       );
@@ -1611,13 +1538,13 @@ const submitReview = async (request) => {
   };
   const saveNewPassword = async () => {
     if (newPassword.length < 6) {
-      alert(
+      showToast(
         "La contraseña debe tener al menos 6 caracteres."
       );
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      alert("Las contraseñas no coinciden.");
+      showToast("Las contraseñas no coinciden.");
       return;
     }
     setAuthLoading(true);
@@ -1626,7 +1553,7 @@ const submitReview = async (request) => {
         password: newPassword,
       });
       if (error) {
-        alert(
+        showToast(
           "No se pudo actualizar la contraseña: " +
             error.message
         );
@@ -1638,11 +1565,11 @@ const submitReview = async (request) => {
       setAuthForm(defaultAuthForm);
       setAccountMode("login");
       setPage("account");
-      alert(
+      showToast(
         "¡Contraseña actualizada correctamente! Ya puedes iniciar sesión."
       );
     } catch (error) {
-      alert(
+      showToast(
         "Ocurrió un error al cambiar la contraseña: " +
           (error?.message || "Error desconocido")
       );
@@ -1661,7 +1588,7 @@ const submitReview = async (request) => {
         },
       });
       if (error) {
-        alert(
+        showToast(
           "No se pudo iniciar sesión con " +
             label +
             ": " +
@@ -1671,7 +1598,7 @@ const submitReview = async (request) => {
         setAuthLoading(false);
       }
     } catch (error) {
-      alert(
+      showToast(
         "Ocurrió un error al conectar con " +
           label +
           ": " +
@@ -1699,7 +1626,7 @@ const submitReview = async (request) => {
     const room = 4 - offerMedia.filter((item) => item.kind === "photo").length;
 
     if (room <= 0) {
-      alert("Puedes subir hasta 4 fotos.");
+      showToast("Puedes subir hasta 4 fotos.");
       return;
     }
 
@@ -1707,7 +1634,7 @@ const submitReview = async (request) => {
 
     for (const file of files.slice(0, room)) {
       if (file.size > 12 * 1024 * 1024) {
-        alert("Usa una foto de menos de 12 MB.");
+        showToast("Usa una foto de menos de 12 MB.");
         continue;
       }
 
@@ -1721,7 +1648,7 @@ const submitReview = async (request) => {
           dataUrl,
         });
       } catch {
-        alert("No se pudo usar una de las fotos.");
+        showToast("No se pudo usar una de las fotos.");
       }
     }
 
@@ -1734,12 +1661,12 @@ const submitReview = async (request) => {
     if (!file) return;
 
     if (!file.type.startsWith("video/")) {
-      alert("Elige un video.");
+      showToast("Elige un video.");
       return;
     }
 
     if (file.size > 40 * 1024 * 1024) {
-      alert("El video es muy grande. Usa uno de menos de 40 MB.");
+      showToast("El video es muy grande. Usa uno de menos de 40 MB.");
       return;
     }
 
@@ -1779,12 +1706,12 @@ const submitReview = async (request) => {
     }
 
     if (!form.title.trim()) {
-      alert("Escribe el título del servicio.");
+      showToast("Escribe el título del servicio.");
       return;
     }
 
     if (!form.description.trim()) {
-      alert("Escribe una descripción.");
+      showToast("Escribe una descripción.");
       return;
     }
 
@@ -1795,7 +1722,7 @@ const submitReview = async (request) => {
       (!Number.isFinite(numericPrice) ||
         numericPrice < 0)
     ) {
-      alert("Escribe un precio válido.");
+      showToast("Escribe un precio válido.");
       return;
     }
 
@@ -1818,7 +1745,7 @@ const submitReview = async (request) => {
         .maybeSingle();
 
       if (error) {
-        alert(
+        showToast(
           "No se pudo publicar el servicio: " +
             error.message
         );
@@ -1915,9 +1842,9 @@ const submitReview = async (request) => {
       setForm(defaultForm);
       setPage("services");
 
-      alert("Servicio publicado correctamente.");
+      showToast("Servicio publicado correctamente.");
     } catch {
-      alert("Ocurrió un error al publicar el servicio.");
+      showToast("Ocurrió un error al publicar el servicio.");
     } finally {
       setPublishing(false);
     }
@@ -1946,18 +1873,23 @@ const submitReview = async (request) => {
        const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
+      (event, session) => {
         if (event === "PASSWORD_RECOVERY") {
           setAccountMode("reset");
           setPage("account");
           setNewPassword("");
           setConfirmNewPassword("");
         }
-        if (session?.user) {
-          await refreshUser(session.user);
-        } else {
-          setLoggedUser(null);
-        }
+        // Supabase recomienda no esperar otras llamadas dentro de este
+        // aviso: se hace justo después para evitar bloqueos de sesión.
+        window.setTimeout(() => {
+          if (!mounted) return;
+          if (session?.user) {
+            refreshUser(session.user);
+          } else {
+            setLoggedUser(null);
+          }
+        }, 0);
       }
     );
     return () => {
@@ -2014,6 +1946,18 @@ const submitReview = async (request) => {
       cancel = true;
     };
   }, [selectedService]);
+  // Al cambiar de pantalla, empezar arriba y cerrar el menú.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+    setMenuOpen(false);
+  }, [page]);
+
+  // En el chat, mostrar siempre el último mensaje.
+  useEffect(() => {
+    const box = document.querySelector(".chat-messages");
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [messages, page]);
+
   const filteredServices = useMemo(() => {
     const text = deferredSearch
       .trim()
@@ -2025,6 +1969,7 @@ const submitReview = async (request) => {
       if (!text) return matchesCategory;
       const content = [
         service.service_title,
+        service.title,
         service.description,
         service.category,
         service.provider_name,
@@ -2105,7 +2050,41 @@ const submitReview = async (request) => {
           </div>
         </button>
 
-        <nav className={menuOpen ? "nav open" : "nav"}>
+        <nav className="nav-primary" aria-label="Principal">
+          {[
+            ["home", "Inicio"],
+            ["services", "Explorar servicios"],
+            ["store", "Tienda"],
+            ["market", "Panel"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              className={page === key ? "nav-link active" : "nav-link"}
+              onClick={() => go(key)}
+            >
+              {label}
+            </button>
+          ))}
+          {loggedUser && (
+            <button
+              className={page === "messages" ? "nav-link active" : "nav-link"}
+              onClick={() => go("messages")}
+            >
+              Mensajes
+            </button>
+          )}
+          {loggedUser && (
+            <button
+              className={page === "requests" ? "nav-link active" : "nav-link"}
+              onClick={() => go("requests")}
+            >
+              Solicitudes
+              {pendingRequests > 0 && <span className="nav-badge">{pendingRequests}</span>}
+            </button>
+          )}
+        </nav>
+
+        <nav className={menuOpen ? "nav open" : "nav"} aria-label="Menú completo">
           <button className={page === "home" ? "nav-link active" : "nav-link"} onClick={() => go("home")}>
             Inicio
           </button>
@@ -2151,9 +2130,19 @@ const submitReview = async (request) => {
             Blog
           </button>
           {loggedUser && (
+            <button className={page === "messages" ? "nav-link active" : "nav-link"} onClick={() => go("messages")}>
+              Mensajes
+            </button>
+          )}
+          {loggedUser && (
             <button className={page === "requests" ? "nav-link active" : "nav-link"} onClick={() => go("requests")}>
               Solicitudes
               {pendingRequests > 0 && <span className="nav-badge">{pendingRequests}</span>}
+            </button>
+          )}
+          {loggedUser && (
+            <button className="nav-link" onClick={() => go("offer")}>
+              Publicar servicio
             </button>
           )}
         </nav>
@@ -2164,8 +2153,14 @@ const submitReview = async (request) => {
           </button>
           {loggedUser ? (
             <>
-              <button className="profile-mini" onClick={() => go("account")}>
-                <span className="avatar small">{getInitials(loggedUser.full_name)}</span>
+              <button className="profile-mini" onClick={() => go("account")} aria-label="Mi perfil">
+                <span className="avatar small">
+                  {profilePhotos.avatar ? (
+                    <img src={profilePhotos.avatar} alt="" />
+                  ) : (
+                    getInitials(loggedUser.full_name)
+                  )}
+                </span>
                 <span className="profile-mini-name">{loggedUser.full_name}</span>
               </button>
               <button className="button ghost" onClick={logout}>
@@ -2196,10 +2191,11 @@ const submitReview = async (request) => {
           )}
           <button
             className="menu-button"
-            aria-label="Abrir menú"
+            aria-label={menuOpen ? "Cerrar menú" : "Abrir menú"}
+            aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
           >
-            ☰
+            {menuOpen ? "✕" : "☰"}
           </button>
         </div>
       </div>
@@ -2210,10 +2206,18 @@ const submitReview = async (request) => {
     rating,
     reviews,
   }) {
+    const filled = Math.max(
+      0,
+      Math.min(5, Math.round(Number(rating || 4.8)))
+    );
+
     return (
       <div className="rating">
-        <span className="stars">
-          ★★★★★
+        <span className="stars" aria-hidden="true">
+          {"★".repeat(filled)}
+          <span className="stars-empty">
+            {"★".repeat(5 - filled)}
+          </span>
         </span>
 
         <strong>
@@ -2237,6 +2241,13 @@ const submitReview = async (request) => {
           item[1] === service.category
       )?.[0] || "✨";
 
+    const photo = servicePhoto(service);
+    const open = () => {
+      setSelectedService(service);
+      setRequestMessage("");
+      setPage("service");
+    };
+
     return (
       <article
         className={
@@ -2244,17 +2255,19 @@ const submitReview = async (request) => {
             ? "service-card featured-card"
             : "service-card"
         }
-        onClick={() => {
-          setSelectedService(service);
-          setRequestMessage("");
-          setPage("service");
+        role="button"
+        tabIndex={0}
+        onClick={open}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") open();
         }}
       >
-        {servicePhoto(service) && (
+        {photo && (
           <img
             className="service-card-photo"
-            src={servicePhoto(service)}
+            src={photo}
             alt=""
+            loading="lazy"
           />
         )}
         <div className="service-card-top">
@@ -2263,13 +2276,15 @@ const submitReview = async (request) => {
           </span>
 
           <span className="service-price">
-            ${Number(service.price || 0)}
+            <small>Desde</small> ${Number(service.price || 0)}
           </span>
         </div>
 
-        <div className="service-icon">
-          {icon}
-        </div>
+        {!photo && (
+          <div className="service-icon">
+            {icon}
+          </div>
+        )}
 
         <h3>
   {service.service_title ||
@@ -2278,13 +2293,6 @@ const submitReview = async (request) => {
 </h3>
 
         <p>{service.description}</p>
-
-        {/* 
-<Rating
-  rating={service.rating}
-  reviews={service.reviews}
-/>
-*/}
 
         <div className="service-provider">
           <span className="avatar">
@@ -2448,8 +2456,8 @@ const submitReview = async (request) => {
             Ver panel del mercado
           </button>
           <ul className="photo-trust">
-            <li>Perfiles verificados y seguros</li>
-            <li>Calificaciones reales de clientes</li>
+            <li>Pagos seguros con PayPal y tarjeta</li>
+            <li>Valoraciones de clientes reales</li>
             <li>Proceso rápido y sencillo</li>
             <li>Desde Cuba para el mundo</li>
           </ul>
@@ -2562,8 +2570,8 @@ const submitReview = async (request) => {
         <div>
           <h2>¿Listo para empezar?</h2>
           <p>
-            Únete a miles de personas que ya están generando ingresos y encontrando
-            el talento que necesitan en RobLoren.
+            Publica tu servicio, llega a nuevos clientes o encuentra el talento
+            que necesitas en RobLoren. Crear tu cuenta es gratis.
           </p>
           <button
             className="button primary"
@@ -2576,7 +2584,7 @@ const submitReview = async (request) => {
               }
             }}
           >
-            Crear cuenta gratis →
+            {loggedUser ? "Publicar mi servicio →" : "Crear cuenta gratis →"}
           </button>
         </div>
         <p className="photo-script light">Tu talento también vale</p>
@@ -2710,6 +2718,14 @@ const submitReview = async (request) => {
         {loggedUser ? (
           <div className="pro-profile">
             <article className="pro-profile-card">
+              <div
+                className="pro-profile-cover"
+                style={
+                  profilePhotos.cover
+                    ? { backgroundImage: `url(${profilePhotos.cover})` }
+                    : undefined
+                }
+              />
               <div className="pro-profile-top">
                 <label className="avatar profile-avatar pro-avatar">
                   {profilePhotos.avatar ? (
@@ -2735,9 +2751,29 @@ const submitReview = async (request) => {
                       .split(",")[0]
                       .trim() || "Profesional RobLoren"}
                   </p>
-                  <p>ID: {loggedUser.username}</p>
+                  <p className="pro-profile-handle">@{loggedUser.username}</p>
+                  {loggedUser.location && (
+                    <p className="pro-profile-handle">📍 {loggedUser.location}</p>
+                  )}
                 </div>
               </div>
+              <div className="pro-profile-stats">
+                <div>
+                  <strong>{publishedCount}</strong>
+                  <span>Servicios</span>
+                </div>
+                <div>
+                  <strong>{pendingRequests}</strong>
+                  <span>Pendientes</span>
+                </div>
+                <div>
+                  <strong>{acceptedRequests}</strong>
+                  <span>En curso</span>
+                </div>
+              </div>
+              {loggedUser.bio && (
+                <p className="pro-profile-bio">{loggedUser.bio}</p>
+              )}
             </article>
 
             <button
@@ -3618,6 +3654,39 @@ const submitReview = async (request) => {
           </div>
         )}
 
+      {/* TRABAJO EN CURSO: EL PROFESIONAL LO CIERRA */}
+      {isProvider &&
+        request.status === "accepted" && (
+          <div className="request-actions">
+            <button
+              className="button primary"
+              disabled={
+                updatingRequest === request.id
+              }
+              onClick={() =>
+                changeRequestStatus(
+                  request.id,
+                  "completed"
+                )
+              }
+            >
+              ✓ Marcar como completado
+            </button>
+
+            <button
+              className="button outline"
+              onClick={() =>
+                openMessaging({
+                  id: request.client_id,
+                  full_name: "Cliente",
+                })
+              }
+            >
+              💬 Escribir al cliente
+            </button>
+          </div>
+        )}
+
       {/* ACCIONES DEL CLIENTE */}
       {isClient &&
         request.status === "accepted" && (
@@ -3785,11 +3854,11 @@ const submitReview = async (request) => {
         </div>
       ) : (
         <div className="requests-grid">
-          {requests.map((request) =>
-  RequestColumn({
-    request,
-  })
-)}
+          {requests.map((request) => (
+            <React.Fragment key={request.id || request.created_at}>
+              {RequestColumn({ request })}
+            </React.Fragment>
+          ))}
         </div>
       )}
     </main>
@@ -3935,7 +4004,7 @@ const submitReview = async (request) => {
                           </div>
 
                           <small>
-                            {dateText(
+                            {timeText(
                               message.created_at
                             )}
                           </small>
@@ -3968,6 +4037,7 @@ const submitReview = async (request) => {
 
                 <button
                   className="button primary"
+                  aria-label="Enviar mensaje"
                   disabled={
                     sendingMessage ||
                     !messageText.trim()
@@ -3976,7 +4046,7 @@ const submitReview = async (request) => {
                     sendMessage
                   }
                 >
-                  →
+                  Enviar
                 </button>
               </div>
             </>
@@ -4011,8 +4081,8 @@ const submitReview = async (request) => {
         </h1>
 
         <p>
-          Muestra tu trabajo con fotos y un video.
-          El título, la categoría y el precio siguen igual.
+          Describe lo que ofreces, fija tu precio y muestra tu
+          trabajo con hasta 4 fotos y un video.
         </p>
       </section>
 
@@ -4432,7 +4502,7 @@ const submitReview = async (request) => {
           }}
           onOrderCreated={() => {
             setSelectedProduct(null);
-            alert("Pedido creado y comisión registrada");
+            showToast("Pedido creado correctamente.");
           }}
         />
       ) : (
@@ -4440,7 +4510,7 @@ const submitReview = async (request) => {
           onViewProduct={(product) => setSelectedProduct(product)}
           onAddToCart={(product) => {
             addToCart(product);
-            alert("Producto añadido al carrito");
+            showToast("Producto añadido al carrito");
           }}
         />
       );
@@ -4451,7 +4521,7 @@ const submitReview = async (request) => {
           <ProductForm
             user={loggedUser}
             onPublished={() => {
-              alert("Producto publicado correctamente");
+              showToast("Producto publicado correctamente");
               go("store");
             }}
           />
@@ -4541,46 +4611,72 @@ const submitReview = async (request) => {
       {renderPage()}
 
       <nav className="bottom-nav" aria-label="Navegación">
-        <button className={page === "home" ? "active" : ""} onClick={() => go("home")}>Inicio</button>
-        <button className={page === "services" ? "active" : ""} onClick={() => go("services")}>Buscar</button>
-        <button className={page === "store" ? "active" : ""} onClick={() => go("store")}>Tienda</button>
-        <button onClick={() => (loggedUser ? go("offer") : (setAccountMode("register"), go("account")))}>Publicar</button>
-        <button className={page === "messages" ? "active" : ""} onClick={() => (loggedUser ? go("messages") : (setAccountMode("login"), go("account")))}>Mensajes</button>
-        <button className={page === "account" ? "active" : ""} onClick={() => go("account")}>Perfil</button>
+        {[
+          ["home", "Inicio", "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z", () => go("home")],
+          ["services", "Buscar", "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM16 16l5 5", () => go("services")],
+          ["store", "Tienda", "M4 7h16l-1.5 12h-13zM9 7a3 3 0 0 1 6 0", () => go("store")],
+          ["offer", "Publicar", "M12 5v14M5 12h14", () => (loggedUser ? go("offer") : (setAccountMode("register"), go("account")))],
+          ["messages", "Mensajes", "M4 5h16v11H8l-4 4z", () => (loggedUser ? go("messages") : (setAccountMode("login"), go("account")))],
+          ["account", "Perfil", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0", () => go("account")],
+        ].map(([key, label, path, onClick]) => (
+          <button
+            key={key}
+            className={page === key ? "active" : ""}
+            onClick={onClick}
+            aria-current={page === key ? "page" : undefined}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={path} />
+            </svg>
+            <span>{label}</span>
+          </button>
+        ))}
       </nav>
       <WhatsAppButton />
       <footer className="footer">
         <div className="footer-grid">
-          <div>
-            <h3>R RobLoren</h3>
-            <p>Conecta talento con oportunidades</p>
+          <div className="footer-brand">
+            <div className="footer-brand-name">
+              <span className="brand-mark">R</span>
+              <h3>RobLoren</h3>
+            </div>
+            <p>
+              Marketplace de servicios profesionales y productos.
+              Conecta talento con oportunidades, desde Cuba para el mundo.
+            </p>
           </div>
           <div className="footer-links">
+            <h4>Explorar</h4>
             <button onClick={() => go("home")}>Inicio</button>
             <button onClick={() => go("services")}>Explorar servicios</button>
             <button onClick={() => go("market")}>Panel</button>
             <button onClick={() => go("home", "como")}>Cómo funciona</button>
           </div>
           <div className="footer-links">
+            <h4>Comunidad</h4>
             <button onClick={() => go("home", "categorias")}>Categorías</button>
+            <button onClick={() => go("store")}>Tienda</button>
             <button onClick={() => go("blog")}>Blog</button>
-            <button onClick={() => go("account")}>Contacto</button>
           </div>
           <div className="footer-links">
-            <span>Facebook</span>
-            <span>Instagram</span>
-            <span>X</span>
-            <span>YouTube</span>
+            <h4>Soporte</h4>
+            <a
+              href="https://wa.me/5354732279?text=Hola%2C%20necesito%20soporte%20con%20RobLoren."
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              WhatsApp
+            </a>
+            <button onClick={() => go("terms")}>Términos de uso</button>
+            <button onClick={() => go("privacy")}>Privacidad</button>
           </div>
         </div>
         <div className="footer-bottom">
           <span>© {new Date().getFullYear()} RobLoren. Todos los derechos reservados.</span>
-          <span style={{ display: "flex", flexWrap: "wrap", gap: "8px 12px" }}>
-            <button type="button" onClick={() => go("terms")} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, font: "inherit" }}>Términos de uso</button>
-            <span>·</span>
-            <button type="button" onClick={() => go("privacy")} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, font: "inherit" }}>Política de privacidad</button>
-            <span>·</span>
-            <button type="button" onClick={() => go("account")} style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", padding: 0, font: "inherit" }}>Ayuda</button>
+          <span className="footer-legal">
+            <button type="button" onClick={() => go("terms")}>Términos de uso</button>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={() => go("privacy")}>Política de privacidad</button>
           </span>
         </div>
       </footer>
