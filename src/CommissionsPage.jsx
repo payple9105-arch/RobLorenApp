@@ -136,18 +136,20 @@ export default function CommissionsPage({ user }) {
         { body: { payout_id: payout.id } }
       );
 
-      if (fnError) {
-        console.error(fnError);
+      if (fnError || fnData?.error) {
+        let reason = fnData?.error || "";
+        try {
+          const detail = await fnError?.context?.json?.();
+          reason = detail?.error || reason;
+        } catch {
+          /* sin detalle */
+        }
+        console.error(fnError || fnData);
         showToast(
-          "Solicitud creada, pero el pago automático aún no está configurado o falló.\n" +
-            "Revisa los secrets de Supabase y que Payouts esté activo en PayPal.\n" +
-            (fnError.message || "")
-        );
-      } else if (fnData?.error) {
-        showToast(
-          "Solicitud creada. PayPal respondió: " +
-            (fnData.error || "error") +
-            "\nPuedes procesarla manualmente si hace falta."
+          "No se pudo enviar el retiro" +
+            (reason ? `: ${reason}` : ".") +
+            " Tu saldo sigue disponible; inténtalo más tarde.",
+          "error"
         );
       } else {
         showToast(
@@ -205,8 +207,8 @@ export default function CommissionsPage({ user }) {
         <span className="eyebrow">PROFESIONAL</span>
         <h1>Ganancias y retiros</h1>
         <p>
-          El dinero se libera cuando el comprador confirma la recepción. Luego puedes
-          solicitar el retiro a tu PayPal (pago automático si está configurado).
+          El dinero se libera cuando el cliente confirma que recibió el pedido o que el
+          trabajo está terminado. Después puedes retirarlo a tu PayPal.
         </p>
       </header>
 
@@ -388,8 +390,9 @@ export default function CommissionsPage({ user }) {
           lineHeight: 1.5,
         }}
       >
-        Si el pago automático está configurado, el dinero se envía al instante a tu PayPal.
-        Si falla, la solicitud queda pendiente para procesarla manualmente.
+        Al pedir un retiro, lo enviamos a PayPal y queda "en proceso" hasta que PayPal
+        confirma el pago, normalmente en minutos. Si PayPal lo rechaza o el dinero se
+        devuelve, el saldo vuelve a estar disponible para que lo retires otra vez.
       </p>
     </main>
   );
